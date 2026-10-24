@@ -403,6 +403,10 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
       let stopReason: AdversarialRound["stopReason"] | undefined;
       if (nonDominatedSurvivors === 0 && deaths === roundDesigns.length) {
         stopReason = "allSurvivorsKilled";
+      } else if (elapsedMs > 90_000) {
+        stopReason = "timeCap";
+      } else if (newFamiliesCount === 0) {
+        stopReason = "noNewFamily";
       } else if (roundNum === maxRounds) {
         stopReason = "roundCap";
       }
@@ -414,12 +418,12 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
         deaths,
         newFailureFamilies: newFamiliesCount,
         nonDominatedSurvivors,
-        changed: "P",
+        changed: "S",
         stopReason,
         elapsedMs,
       });
 
-      if (stopReason === "allSurvivorsKilled") {
+      if (stopReason && stopReason !== "roundCap") {
         break;
       }
     }
@@ -448,26 +452,8 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
   const runId =
     options.runId ?? `run-${constraints.seed}-${inputHash.slice(0, 8)}`;
 
-  const tokens: TokenUsage[] = options.tokens ?? [
-    {
-      model: "gemini-2.5-flash",
-      call: "StoreDesigner.proposePatchBundles",
-      inputTokens: 1840,
-      outputTokens: 920,
-    },
-    {
-      model: "gemini-2.5-flash",
-      call: "BankruptcyDesigner.proposeShocks",
-      inputTokens: 1420,
-      outputTokens: 610,
-    },
-    {
-      model: "gemini-2.5-pro",
-      call: "ReportSummarizer.cliffAndMeasurement",
-      inputTokens: 1150,
-      outputTokens: 480,
-    },
-  ];
+  // Token rows come only from real API usage passed in by loop/. No model call -> no rows.
+  const tokens: TokenUsage[] = options.tokens ?? [];
 
   const tokenTotal = tokens.reduce(
     (acc, t) => ({
