@@ -12,10 +12,18 @@ export interface ConstraintCheckResult {
   reserveMinKrw: number;
 }
 
-export function getInitialInvestmentKrw(design: StoreDesign): number {
+/**
+ * Outlay is deposit + fitoutCost only.
+ * Equipment, rent, labour, and other operating costs are excluded.
+ */
+export function outlayKrw(design: StoreDesign): number {
   const deposit = Math.round(design.deposit.value);
   const fitout = Math.round(design.fitoutCost.value);
   return deposit + fitout;
+}
+
+export function getInitialInvestmentKrw(design: StoreDesign): number {
+  return outlayKrw(design);
 }
 
 export function checkStoreConstraints(
@@ -25,7 +33,7 @@ export function checkStoreConstraints(
   const deposit = Math.round(design.deposit.value);
   const fitout = Math.round(design.fitoutCost.value);
   const rent = Math.round(design.monthlyRent.value);
-  const initialInvestmentKrw = deposit + fitout;
+  const initialInvestmentKrw = outlayKrw(design);
   const initialCashKrw = Math.round(constraints.budgetKrw) - initialInvestmentKrw;
   const reserveRatio = Math.max(0.10, constraints.reserveRatioMin);
   const reserveMinKrw = Math.round(constraints.budgetKrw * reserveRatio);

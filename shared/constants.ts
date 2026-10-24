@@ -71,8 +71,8 @@ export const DEFAULT_BASE_STORE_DESIGN: StoreDesign = {
 };
 
 /**
- * 22-quarter Seongsu cafe (CS100010, 8 trade areas) official series from OA-15577 & OA-15572.
- * Calibration: 20211..20244 (16 quarters). Holdout: 20251..20262 (6 quarters).
+ * Calibration-window Seongsu cafe series (CS100010, 8 trade areas) from OA-15577 and OA-15572.
+ * Sixteen quarters, 2021Q1 through 2024Q4. Later quarters are not stored in shared/.
  */
 export const SEONGSU_CAFE_QUARTERS: readonly QuarterMarketRow[] = [
   { quarter: "20211", tradeAreas: 8, totalStores: 184, opens: 7, closes: 3, openRatePct: 3.804, closeRatePct: 1.630, estSalesKrw: 4_820_000_000, sourceFiles: ["서울시_상권분석서비스(점포-상권)_2021년.zip"] },
@@ -91,11 +91,4 @@ export const SEONGSU_CAFE_QUARTERS: readonly QuarterMarketRow[] = [
   { quarter: "20242", tradeAreas: 8, totalStores: 256, opens: 13, closes: 3, openRatePct: 5.078, closeRatePct: 1.172, estSalesKrw: 6_940_000_000, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2024년.zip"] },
   { quarter: "20243", tradeAreas: 8, totalStores: 251, opens: 8, closes: 13, openRatePct: 3.187, closeRatePct: 5.179, estSalesKrw: 6_810_000_000, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2024년.zip"] },
   { quarter: "20244", tradeAreas: 8, totalStores: 248, opens: 6, closes: 9, openRatePct: 2.419, closeRatePct: 3.629, estSalesKrw: 6_756_659_695, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2024년.zip"] },
-  // Holdout quarters (20251..20262) — never read by calibration parameter fitting
-  { quarter: "20251", tradeAreas: 8, totalStores: 246, opens: 7, closes: 8, openRatePct: 2.846, closeRatePct: 3.252, estSalesKrw: 6_690_000_000, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2025년.zip"] },
-  { quarter: "20252", tradeAreas: 8, totalStores: 245, opens: 6, closes: 7, openRatePct: 2.449, closeRatePct: 2.857, estSalesKrw: 6_880_000_000, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2025년.zip"] },
-  { quarter: "20253", tradeAreas: 8, totalStores: 251, opens: 14, closes: 8, openRatePct: 5.578, closeRatePct: 3.187, estSalesKrw: 6_910_000_000, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2025년.zip"] },
-  { quarter: "20254", tradeAreas: 8, totalStores: 247, opens: 7, closes: 10, openRatePct: 2.834, closeRatePct: 4.049, estSalesKrw: 6_780_000_000, sourceFiles: ["서울시 상권분석서비스(점포-상권)_2025년.zip"] },
-  { quarter: "20261", tradeAreas: 8, totalStores: 249, opens: 6, closes: 4, openRatePct: 2.410, closeRatePct: 1.606, estSalesKrw: 6_720_000_000, sourceFiles: ["OA-15577_2026Q1-Q2_utf8.csv"] },
-  { quarter: "20262", tradeAreas: 8, totalStores: 245, opens: 3, closes: 7, openRatePct: 1.224, closeRatePct: 2.857, estSalesKrw: 6_840_000_000, sourceFiles: ["OA-15577_2026Q1-Q2_utf8.csv"] },
 ];

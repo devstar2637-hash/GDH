@@ -2,7 +2,7 @@
 // Every number that reaches a screen carries a SourceTag. Scenario frequencies are never shown as probabilities.
 
 export type SourceTag =
-  | { kind: "public"; dataset: string; asOf: string; field?: string; url?: string }   // e.g. Seoul Open Data OA-15577, 2021Q1-2026Q2
+  | { kind: "public"; dataset: string; asOf: string; field?: string; url?: string }   // e.g. Seoul Open Data OA-15577, calibration window 2021Q1-2024Q4
   | { kind: "onsite"; field?: string; note?: string }                                  // typed by the user at the venue
   | { kind: "computed"; by: "engine" | "oracle"; field?: string }
   | { kind: "assumed"; note: string; field?: string }

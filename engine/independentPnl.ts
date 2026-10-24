@@ -3,6 +3,7 @@
 // and confirms deposit is classified as locked cash returned at month 36 rather than an expense.
 
 import type { Constraints, Scenario, StoreDesign, VariantResult } from "../shared/types.js";
+import { outlayKrw } from "./constraints.js";
 import { computeMonthStep, type SimulationOptions } from "./simulator.js";
 
 export interface IndependentPnlReport {
@@ -30,8 +31,7 @@ export function spreadsheetRecomputeLedger(
 } {
   const budget = Math.round(constraints.budgetKrw);
   const initialLockedDeposit = Math.round(design.deposit.value);
-  const fitout = Math.round(design.fitoutCost.value);
-  const initialCash = budget - initialLockedDeposit - fitout;
+  const initialCash = budget - outlayKrw(design);
   const reserveMin = Math.round(budget * Math.max(0.10, constraints.reserveRatioMin));
 
   const rows: { month: number; cashEnd: number; cumPnL: number; depositReturned: number }[] = [];

@@ -1,13 +1,15 @@
 // engine/cli.ts — CLI entry point for backtest, bench, baseline, adversarial, secrets-scan, and accept.
 
 import { execSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { normalizeOnsiteInput, type RawOnsiteInput } from "../data/onsiteLoader.js";
 import {
   DEFAULT_BASE_STORE_DESIGN,
   DEFAULT_CONSTRAINTS,
 } from "../shared/constants.js";
-import type { StoreDesign } from "../shared/types.js";
+import type { Constraints, RunResult, StoreDesign } from "../shared/types.js";
 import { runBacktestGate } from "./backtest.js";
 import { generateStructuredStoreDesigns } from "./baseline.js";
 import { evaluateLeaderAtAssumptionDelta } from "./cliff.js";
@@ -15,6 +17,107 @@ import { expandDesignFamiliesTo10k } from "./landscape.js";
 import { runOrchestration } from "./orchestrator.js";
 import { sha256Canonical } from "./prng.js";
 import { simulateBatch } from "./simulator.js";
+
+export interface CliFlags {
+  [key: string]: string;
+}
+
+export function parseCliArgs(argv: readonly string[]): { cmd: string; flags: CliFlags } {
+  const cmd = argv[2] ?? "backtest";
+  const flags: CliFlags = {};
+  for (let i = 3; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) continue;
+    const body = arg.slice(2);
+    const eq = body.indexOf("=");
+    if (eq >= 0) {
+      flags[body.slice(0, eq)] = body.slice(eq + 1);
+      continue;
+    }
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith("--")) {
+      flags[body] = next;
+      i += 1;
+    } else {
+      flags[body] = "true";
+    }
+  }
+  return { cmd, flags };
+}
+
+interface CliRunFile extends RawOnsiteInput {
+  n?: number;
+  designs?: StoreDesign[];
+  injectedDesigns?: StoreDesign[];
+  baseDesign?: StoreDesign;
+  constraints?: Partial<Constraints>;
+  store?: RawOnsiteInput;
+  runAdversarial?: boolean;
+}
+
+/**
+ * `run --input <file> --seed <n> --n <count> --out <dir>`
+ * Writes `<dir>/result.json` as a RunResult.
+ * `--seed` and `--n` override the file. `designs`, when present, must have length `--n`
+ * and is used as-is. `injectedDesigns` are appended and are never dropped from results.
+ */
+export function executeRunCommand(flags: CliFlags): RunResult {
+  const inputPath = flags.input;
+  const outDir = flags.out;
+  if (!inputPath || !outDir) {
+    throw new Error("run requires --input <file> and --out <dir>");
+  }
+  if (!existsSync(inputPath)) {
+    throw new Error(`input file not found: ${inputPath}`);
+  }
+
+  const raw = JSON.parse(readFileSync(inputPath, "utf8")) as CliRunFile;
+  const flat: RawOnsiteInput = { ...(raw.store ?? {}), ...raw };
+  const normalized = normalizeOnsiteInput(flat);
+  const seed = flags.seed !== undefined ? Number(flags.seed) : normalized.constraints.seed;
+  if (!Number.isFinite(seed)) {
+    throw new Error(`invalid --seed: ${flags.seed}`);
+  }
+  const n = flags.n !== undefined ? Number(flags.n) : Number(raw.n ?? 1000);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Error(`invalid --n: ${flags.n ?? raw.n}`);
+  }
+
+  const explicitDesigns = Array.isArray(raw.designs) ? raw.designs : undefined;
+  if (explicitDesigns && explicitDesigns.length !== n) {
+    throw new Error(
+      `--n ${n} does not match input designs length ${explicitDesigns.length}`
+    );
+  }
+  const injectedDesigns = Array.isArray(raw.injectedDesigns) ? raw.injectedDesigns : [];
+
+  const constraints: Constraints = {
+    ...normalized.constraints,
+    ...(raw.constraints ?? {}),
+    seed,
+    horizonMonths: 36,
+    trade: "cafe",
+  };
+  const baseDesign = raw.baseDesign ?? normalized.baseDesign;
+
+  const result = runOrchestration({
+    constraints,
+    baseDesign,
+    variantCount: n,
+    customDesigns: explicitDesigns,
+    injectedDesigns,
+    runAdversarial: raw.runAdversarial === true,
+    persistToDisk: false,
+    inputFiles: [inputPath],
+    keepAllMonths: n >= 50 && n + injectedDesigns.length <= 1000,
+    replay: false,
+    tokens: [],
+  });
+
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, "result.json"), JSON.stringify(result, null, 2), "utf8");
+  return result;
+}
 
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -65,9 +168,30 @@ export function runSecretsScan(repoRoot = process.cwd()): {
 }
 
 async function main() {
-  const cmd = process.argv[2] ?? "backtest";
-  const argN = process.argv.find((a) => a.startsWith("--n="));
-  const nVal = argN ? Number(argN.split("=")[1]) : undefined;
+  const { cmd, flags } = parseCliArgs(process.argv);
+  const nVal = flags.n !== undefined ? Number(flags.n) : undefined;
+
+  if (cmd === "run") {
+    const result = executeRunCommand(flags);
+    console.log(
+      JSON.stringify(
+        {
+          out: join(flags.out, "result.json"),
+          runId: result.runId,
+          designs: result.designs.length,
+          results: result.results.length,
+          leaderDesignId: result.leaderDesignId ?? null,
+          endState: result.status.endState,
+        },
+        null,
+        2
+      )
+    );
+    if (result.status.endState === "FAIL") {
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   if (cmd === "backtest") {
     const cal = runBacktestGate();
@@ -284,7 +408,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (invokedDirectly) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

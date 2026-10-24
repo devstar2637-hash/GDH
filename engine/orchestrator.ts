@@ -47,7 +47,7 @@ import {
   pickLeaderVariant,
 } from "./landscape.js";
 import { sha256Canonical } from "./prng.js";
-import { simulateBatch } from "./simulator.js";
+import { simulateBatch, simulateSingleVariant } from "./simulator.js";
 
 export interface OrchestrateOptions {
   runId?: string;
@@ -69,6 +69,10 @@ export interface OrchestrateOptions {
   persistToDisk?: boolean;
   runsDir?: string;
   rejectedReasons?: { patchIndex: number; reason: string; path?: string }[];
+  /** Exact design count to generate when customDesigns is absent. 10000 keeps the 500 x 20 expansion. */
+  variantCount?: number;
+  /** When omitted, month rows are kept for every variant if 50 <= N <= 1000. */
+  keepAllMonths?: boolean;
 }
 
 const DEFAULT_BASE_SCENARIO: Scenario = {
@@ -187,7 +191,9 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
   const tStart = performance.now();
   const constraints: Constraints = options.constraints ?? { ...DEFAULT_CONSTRAINTS };
   const baseDesign: StoreDesign = options.baseDesign ?? { ...DEFAULT_BASE_STORE_DESIGN };
-  const mode: 1000 | 10000 = options.mode ?? 10000;
+  const requestedCount = options.variantCount;
+  const mode: 1000 | 10000 =
+    options.mode ?? (requestedCount !== undefined && requestedCount < 10000 ? 1000 : 10000);
   const scenarios: Scenario[] =
     options.scenarios && options.scenarios.length > 0
       ? options.scenarios
@@ -224,13 +230,15 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
   });
 
   // 2. Variant Design Generation (500 families x 20 = 10,000 default, or 1,000)
+  const wantTenThousand =
+    requestedCount === 10000 || (requestedCount === undefined && mode === 10000);
   let validDesigns: StoreDesign[];
   if (options.customDesigns && options.customDesigns.length > 0) {
     validDesigns =
-      mode === 10000 && options.customDesigns.length <= 500
+      wantTenThousand && options.customDesigns.length <= 500
         ? expandDesignFamiliesTo10k(options.customDesigns, constraints, 20)
         : options.customDesigns;
-  } else if (mode === 10000) {
+  } else if (wantTenThousand) {
     const families500 = generateStructuredStoreDesigns(
       baseDesign,
       constraints,
@@ -241,7 +249,7 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
     validDesigns = generateStructuredStoreDesigns(
       baseDesign,
       constraints,
-      1000
+      requestedCount ?? 1000
     );
   }
 
@@ -252,9 +260,12 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
 
   // 3. 36-Month Deterministic Cash-Flow Simulation (AT-03, AT-05, AT-06, AT-16)
   const simStart = performance.now();
+  const variantTotal = allDesigns.length;
+  const keepAllMonths =
+    options.keepAllMonths ?? (variantTotal >= 50 && variantTotal <= 1000);
   const results = simulateBatch(allDesigns, primaryScenario, constraints, {
-    keepAllMonths: mode === 1000,
-    sampleMonthLimit: 120,
+    keepAllMonths,
+    sampleMonthLimit: keepAllMonths ? variantTotal : 120,
   });
   const computeMs = Number((performance.now() - simStart).toFixed(2));
 
@@ -297,6 +308,20 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
   // 5. Landscape Summary, Pareto Frontier & Saturation Curve (AT-09, AT-16)
   markParetoNonDominated(results);
   const { landscape, deathCauses, leader } = buildLandscapeSummary(allDesigns, results);
+  if (variantTotal >= 50 && leader) {
+    const leaderIdx = results.findIndex(
+      (row) => row.designId === leader.designId && row.constraintsOk
+    );
+    if (leaderIdx >= 0 && results[leaderIdx].months.length === 0) {
+      const full = simulateSingleVariant(
+        allDesigns[leaderIdx],
+        primaryScenario,
+        constraints,
+        true
+      );
+      results[leaderIdx] = { ...results[leaderIdx], months: full.months };
+    }
+  }
   const saturationCurve = computeSaturationCurveFromResults(results);
 
   // 6. Decision Cliff & Next Measurement (AT-07, AT-08)
@@ -379,9 +404,9 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
       if (nonDominatedSurvivors === 0 && deaths === roundDesigns.length) {
         stopReason = "allSurvivorsKilled";
       } else if (elapsedMs > 90_000) {
-        stopReason = "timeCap"; // SPEC §5: 90 s per round
+        stopReason = "timeCap";
       } else if (newFamiliesCount === 0) {
-        stopReason = "noNewFamily"; // SPEC §5: stop when a round finds no new failure family
+        stopReason = "noNewFamily";
       } else if (roundNum === maxRounds) {
         stopReason = "roundCap";
       }
@@ -393,7 +418,7 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
         deaths,
         newFailureFamilies: newFamiliesCount,
         nonDominatedSurvivors,
-        changed: "S", // shocks (scenario) changed this step; designs held fixed (shared/forbidden-paths.json: S = scenario/shocks, P = store design)
+        changed: "S",
         stopReason,
         elapsedMs,
       });
@@ -427,7 +452,7 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
   const runId =
     options.runId ?? `run-${constraints.seed}-${inputHash.slice(0, 8)}`;
 
-  // Token rows come only from real API usage passed in by loop/. No model call -> no rows (never placeholder numbers, AT-14).
+  // Token rows come only from real API usage passed in by loop/. No model call -> no rows.
   const tokens: TokenUsage[] = options.tokens ?? [];
 
   const tokenTotal = tokens.reduce(
@@ -487,11 +512,21 @@ export function runOrchestration(options: OrchestrateOptions = {}): RunResult {
         ? `결정 절벽 변수(${nextMeasurement.variable}) 현장 실측 후 재실행 권고`
         : "현장 핵심 가정 실측 권고",
     },
-    mode,
+    mode:
+      requestedCount === undefined
+        ? mode
+        : allDesigns.length >= 10000
+          ? 10000
+          : allDesigns.length === 1000
+            ? 1000
+            : undefined,
     modeLabel:
-      mode === 10000
+      (requestedCount ?? (mode === 10000 ? 10000 : 1000)) === 10000 ||
+      allDesigns.length >= 10000
         ? "500 AI design families x 20 variations"
-        : "1,000 variants",
+        : (requestedCount ?? 1000) === 1000
+          ? "1,000 variants"
+          : undefined,
     saturationCurve,
     leaderDesignId: leader?.designId,
     computeMs: computeMs || totalElapsedMs,

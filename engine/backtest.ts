@@ -3,6 +3,7 @@
 // Never reads 2025Q1-2026Q2 during calibration; evaluates holdout separately.
 // If any yearly open/close error exceeds +/-5.0 pp, labels the run "uncalibrated" ("미보정").
 
+import { HOLDOUT_CAFE_QUARTERS } from "../data/holdoutQuarters.js";
 import { SEONGSU_CAFE_QUARTERS } from "../shared/constants.js";
 import type { QuarterMarketRow, RunResult } from "../shared/types.js";
 
@@ -20,14 +21,17 @@ export interface CalibratedModelParams {
   baselineQuarterlyOpenPct: number;
 }
 
+function quarterYear(quarter: string): number {
+  return Number(quarter.slice(0, 4));
+}
+
 /**
- * Fit the two calibration parameters strictly on 2021Q1-2024Q4 (quarters < "20251").
- * Holdout quarters (20251..20262) are filtered out before fitting (AT-15).
+ * Fit the two calibration parameters on exactly the quarters passed in.
+ * Callers must pass the calibration window only. This function does not load later quarters.
  */
 export function fitCalibrationParameters(
-  allQuarters: readonly QuarterMarketRow[]
+  calQuarters: readonly QuarterMarketRow[]
 ): CalibratedModelParams {
-  const calQuarters = allQuarters.filter((q) => q.quarter < "20251");
   if (calQuarters.length === 0) {
     return {
       demandLevelMultiplier: 1.0,
@@ -109,11 +113,15 @@ function simulateQuarterRates(
  * Run the Backtest Gate on 2021-2024 (calibration) and 2025-2026 (holdout) (AT-01, AT-02, AT-15).
  */
 export function runBacktestGate(options?: BacktestOptions): RunResult["calibration"] {
-  const quarters = options?.quarters ?? SEONGSU_CAFE_QUARTERS;
+  const provided = options?.quarters ?? SEONGSU_CAFE_QUARTERS;
   const tolerancePp = options?.tolerancePp ?? 5.0;
   const offsetPp = options?.referenceOffsetPp ?? 0.0;
 
-  const params = fitCalibrationParameters(quarters);
+  const calibrationQuarters = provided.filter((q) => quarterYear(q.quarter) <= 2024);
+  const providedLater = provided.filter((q) => quarterYear(q.quarter) >= 2025);
+  const laterQuarters = providedLater.length > 0 ? providedLater : HOLDOUT_CAFE_QUARTERS;
+  const params = fitCalibrationParameters(calibrationQuarters);
+  const quarters = [...calibrationQuarters, ...laterQuarters];
 
   const byYear = new Map<
     number,
